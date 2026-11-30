@@ -1,0 +1,73 @@
+# Layer 1 guards (GEN-233). No model, no secrets, no quota; required checks on main.
+# Copied from hostedinthebarn/cookoffchamps's guards.yml (the hardened template). This repo is an MCP server with no
+# web deploy, so it has no "Deploy payload" job: there is no payload to check.
+#
+# A PR must not rewrite the checker that judges it: the secret scan takes its script and allowlist from the BASE
+# branch into a fresh temp folder (on the PR that first adds them there is no base copy, so that PR's own are used).
+name: Guards
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 6 * * 1'   # weekly: a new advisory should show up on main, not on someone's PR
+permissions:
+  contents: read
+concurrency:
+  group: guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Take the guards from the base branch, into a fresh folder
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          G: ${{ runner.temp }}/guards
+        run: |
+          mkdir -p "$G"
+          for f in scripts/ci/secret-scan.sh .ci/secret-scan-allow.tsv; do
+            if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then git show "$BASE_SHA:$f" > "$G/${f##*/}"
+            else git show "HEAD:$f" > "$G/${f##*/}"; fi
+          done
+      - name: Scan lines added by this change
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          G: ${{ runner.temp }}/guards
+        run: |
+          if [ "$EVENT" = pull_request ]; then base=$PR_BASE; elif [ "$EVENT" = push ]; then base=$PUSH_BEFORE; else base=''; fi
+          # new branch, schedule or unknown before-commit: scan from the empty tree, i.e. the whole repo
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+          fi
+          SECRET_SCAN_ALLOW="$G/secret-scan-allow.tsv" bash "$G/secret-scan.sh" diff "$base"
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      # The lockfile, exported with hashes, checked by pip-audit without installing anything (dev deps included).
+      - run: uv export --frozen --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt"
+      - run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/req.txt" --disable-pip --require-hashes --progress-spinner off
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv sync --frozen
+      - run: uv run --frozen ruff check
