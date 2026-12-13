@@ -61,6 +61,19 @@ jobs:
       - run: uv export --frozen --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/req.txt"
       - run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/req.txt" --disable-pip --require-hashes --progress-spinner off
 
+  # On trial beside pip-audit (GEN-434): the same lockfile, checked by uv's own command. uv is pinned because
+  # `uv audit` is still experimental. Only its exit code is used. An advisory with no fix yet: --ignore-until-fixed <id>.
+  uv-audit:
+    name: uv audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: { version: 0.13.5 }
+      - run: uv audit --frozen
+
   lint:
     name: Lint
     runs-on: ubuntu-24.04
