@@ -1,0 +1,55 @@
+# CodeRabbit review config (SW-81). Quiet on purpose: findings only.
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: false
+tone_instructions: "Terse and specific. Only flag real problems; no praise, no filler."
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: false
+  poem: false
+  review_status: false
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  auto_review:
+    enabled: true
+    drafts: true   # the Worker opens draft PRs; review them at once so the review is done before Gary looks
+    base_branches:
+      - main
+  path_filters:
+    - "!uv.lock"
+  path_instructions:
+    - path: "src/**/*.py"
+      instructions: |
+        The guard rails are the point of this repo. run_query stays read-only: a
+        read-only connection plus the authorizer, one statement, a row cap and a
+        time limit. Flag anything that loosens these, or SQL built from input
+        instead of bound parameters. Writes preview first, apply only with
+        confirm=True, and leave an audit record.
+    - path: "tests/**"
+      instructions: |
+        Each guard rail keeps a test that tries to break it and checks the
+        database is unchanged afterwards.
+    - path: ".github/**"
+      instructions: |
+        Actions pinned to a commit SHA with the version in a comment. Flag any
+        step that exposes secrets to pull-request code, or puts text a contributor
+        chooses (branch names, titles) inside ${{ }} in a run script.
+  tools:
+    gitleaks:
+      enabled: true
+    github-checks:
+      enabled: false
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  opt_out: false
